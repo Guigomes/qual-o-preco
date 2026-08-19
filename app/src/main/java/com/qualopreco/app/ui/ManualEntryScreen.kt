@@ -43,18 +43,18 @@ fun ManualEntryScreen(navController: NavHostController) {
             OutlinedTextField(
                 value = store,
                 onValueChange = { store = it },
-                label = { Text("Loja (opcional)") },
+                label = { Text("Mercado") },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             )
             Button(
                 onClick = {
                     val price = priceText.replace(",", ".").toDoubleOrNull()
-                    if (productName.isNotBlank() && price != null) {
+                    if (productName.isNotBlank() && store.isNotBlank() && price != null) {
                         PriceRepository.add(
                             PriceEntry(
                                 productName = productName.trim(),
                                 price = price,
-                                store = store.trim().ifBlank { null },
+                                store = store.trim(),
                                 source = EntrySource.MANUAL
                             )
                         )

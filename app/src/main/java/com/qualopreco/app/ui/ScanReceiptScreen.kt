@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -63,6 +64,7 @@ fun ScanReceiptScreen(navController: NavHostController) {
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var parsedLines by remember { mutableStateOf<List<ParsedLine>>(emptyList()) }
     var rawText by remember { mutableStateOf<String?>(null) }
+    var store by remember { mutableStateOf("") }
 
     if (!hasCameraPermission) {
         androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -160,6 +162,12 @@ fun ScanReceiptScreen(navController: NavHostController) {
                         }
                     }
                 } else {
+                    OutlinedTextField(
+                        value = store,
+                        onValueChange = { store = it },
+                        label = { Text("Mercado") },
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
+                    )
                     LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         items(parsedLines) { line ->
                             ListItem(
@@ -169,13 +177,16 @@ fun ScanReceiptScreen(navController: NavHostController) {
                         }
                     }
                     Button(
+                        enabled = store.isNotBlank(),
                         onClick = {
                             val text = rawText
+                            val storeName = store.trim()
                             parsedLines.forEach { line ->
                                 PriceRepository.add(
                                     PriceEntry(
                                         productName = line.productName,
                                         price = line.price,
+                                        store = storeName,
                                         source = EntrySource.SCANNED,
                                         rawOcrText = text
                                     )

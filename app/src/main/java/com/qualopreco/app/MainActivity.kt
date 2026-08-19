@@ -7,11 +7,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.qualopreco.app.ui.HomeScreen
 import com.qualopreco.app.ui.ManualEntryScreen
+import com.qualopreco.app.ui.ProductDetailScreen
 import com.qualopreco.app.ui.ScanReceiptScreen
 
 class MainActivity : ComponentActivity() {
@@ -25,6 +28,13 @@ class MainActivity : ComponentActivity() {
                         composable("home") { HomeScreen(navController) }
                         composable("manual") { ManualEntryScreen(navController) }
                         composable("scan") { ScanReceiptScreen(navController) }
+                        composable(
+                            "product/{name}",
+                            arguments = listOf(navArgument("name") { type = NavType.StringType })
+                        ) { backStackEntry ->
+                            val name = backStackEntry.arguments?.getString("name").orEmpty()
+                            ProductDetailScreen(productName = name)
+                        }
                     }
                 }
             }

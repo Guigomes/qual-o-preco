@@ -14,16 +14,17 @@ App Android para registrar preços de produtos. Fluxo padrão é escanear a nota
 
 ```
 app/src/main/java/com/qualopreco/app/
-├── MainActivity.kt          # NavHost: home / manual / scan
+├── MainActivity.kt          # NavHost: home / manual / scan / product/{name}
 ├── data/
-│   ├── PriceEntry.kt         # modelo (produto, preço, loja, data, origem)
+│   ├── PriceEntry.kt         # modelo (produto, preço, mercado obrigatório, data, origem)
 │   └── PriceRepository.kt    # singleton em memória, StateFlow<List<PriceEntry>>
 ├── ocr/
 │   └── ReceiptParser.kt      # regex heurística: linha "DESCRICAO ... 12,34" -> item + preço
 └── ui/
-    ├── HomeScreen.kt          # lista de preços registrados + 2 FABs
-    ├── ManualEntryScreen.kt   # form manual (exceção)
-    └── ScanReceiptScreen.kt   # preview CameraX -> captura -> OCR -> tela de revisão -> salvar
+    ├── HomeScreen.kt          # busca por produto + lista (tap -> comparação) + 2 FABs
+    ├── ManualEntryScreen.kt   # form manual (exceção) — produto, preço, mercado
+    ├── ScanReceiptScreen.kt   # preview CameraX -> captura -> OCR -> revisão (+ mercado) -> salvar
+    └── ProductDetailScreen.kt # comparação: mesmo produto em mercados/datas diferentes, ordenado por preço
 ```
 
 ### Fluxo de escaneamento (padrão)
@@ -39,7 +40,13 @@ O parser é heurístico: cada emissor de nota tem layout diferente. Ele cobre o 
 
 ### Fluxo manual (exceção)
 
-Form simples: produto, preço, loja opcional. Vira `PriceEntry(source = MANUAL)`.
+Form simples: produto, preço, mercado (obrigatório). Vira `PriceEntry(source = MANUAL)`.
+
+### Consulta / comparação de preços
+
+Na Home, campo de busca filtra por nome do produto. Tocar num item abre `ProductDetailScreen`,
+que lista todos os registros daquele produto (case-insensitive) — mercado, preço e data —
+ordenados do mais barato pro mais caro.
 
 ## Rodando
 

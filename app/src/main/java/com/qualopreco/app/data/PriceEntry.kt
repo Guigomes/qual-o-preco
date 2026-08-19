@@ -12,7 +12,7 @@ data class PriceEntry(
     val id: String = UUID.randomUUID().toString(),
     val productName: String,
     val price: Double,
-    val store: String? = null,
+    val store: String,
     val date: LocalDateTime = LocalDateTime.now(),
     val source: EntrySource,
     val rawOcrText: String? = null
