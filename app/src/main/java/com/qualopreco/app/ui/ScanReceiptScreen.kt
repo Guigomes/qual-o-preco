@@ -11,21 +11,27 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +57,13 @@ import com.qualopreco.app.ocr.ParsedLine
 import com.qualopreco.app.ocr.ReceiptParser
 import kotlinx.coroutines.launch
 
+private class EditableItem(name: String, price: String) {
+    var name by mutableStateOf(name)
+    var price by mutableStateOf(price)
+}
+
+private fun formatPrice(value: Double): String = "%.2f".format(value).replace(".", ",")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScanReceiptScreen(navController: NavHostController) {
@@ -69,10 +82,15 @@ fun ScanReceiptScreen(navController: NavHostController) {
     ) { granted -> hasCameraPermission = granted }
 
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
-    var parsedLines by remember { mutableStateOf<List<ParsedLine>>(emptyList()) }
+    val items = remember { mutableStateListOf<EditableItem>() }
     var rawText by remember { mutableStateOf<String?>(null) }
     var store by remember { mutableStateOf("") }
     var isAiLoading by remember { mutableStateOf(false) }
+
+    fun applyParsedLines(lines: List<ParsedLine>) {
+        items.clear()
+        items.addAll(lines.map { EditableItem(it.productName, formatPrice(it.price)) })
+    }
 
     if (!hasCameraPermission) {
         androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -132,14 +150,18 @@ fun ScanReceiptScreen(navController: NavHostController) {
                                                     rawText = visionText.text
                                                     val localLines = ReceiptParser.parse(visionText.text)
                                                     if (localLines.isNotEmpty()) {
-                                                        parsedLines = localLines
+                                                        applyParsedLines(localLines)
                                                     } else {
                                                         // parser local não reconheceu nada -> tenta com IA
                                                         isAiLoading = true
                                                         coroutineScope.launch {
-                                                            parsedLines = runCatching {
+                                                            val result = runCatching {
                                                                 ClaudeReceiptScanner.extractItems(jpegBytes)
-                                                            }.getOrDefault(emptyList())
+                                                            }.getOrNull()
+                                                            applyParsedLines(result?.items.orEmpty())
+                                                            if (store.isBlank() && result?.store != null) {
+                                                                store = result.store
+                                                            }
                                                             isAiLoading = false
                                                         }
                                                     }
@@ -169,7 +191,7 @@ fun ScanReceiptScreen(navController: NavHostController) {
                     }
                 }
             } else {
-                // Revisão: usuário confirma o que foi lido antes de salvar
+                // Revisão: usuário edita/confirma o que foi lido antes de salvar
                 if (isAiLoading) {
                     Column(
                         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -179,7 +201,7 @@ fun ScanReceiptScreen(navController: NavHostController) {
                         CircularProgressIndicator()
                         Text("Analisando com IA...", modifier = Modifier.padding(top = 16.dp))
                     }
-                } else if (parsedLines.isEmpty()) {
+                } else if (items.isEmpty()) {
                     Column(
                         modifier = Modifier.fillMaxSize().padding(16.dp),
                         verticalArrangement = Arrangement.Center,
@@ -201,23 +223,41 @@ fun ScanReceiptScreen(navController: NavHostController) {
                         modifier = Modifier.fillMaxWidth().padding(16.dp)
                     )
                     LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        items(parsedLines) { line ->
-                            ListItem(
-                                headlineContent = { Text(line.productName) },
-                                trailingContent = { Text("R$ %.2f".format(line.price)) }
-                            )
+                        itemsIndexed(items) { index, item ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = item.name,
+                                    onValueChange = { item.name = it },
+                                    label = { Text("Produto") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = item.price,
+                                    onValueChange = { item.price = it },
+                                    label = { Text("R$") },
+                                    modifier = Modifier.width(100.dp).padding(start = 8.dp)
+                                )
+                                IconButton(onClick = { items.removeAt(index) }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Remover item")
+                                }
+                            }
                         }
                     }
                     Button(
-                        enabled = store.isNotBlank(),
+                        enabled = store.isNotBlank() && items.isNotEmpty(),
                         onClick = {
                             val text = rawText
                             val storeName = store.trim()
-                            parsedLines.forEach { line ->
+                            items.forEach { item ->
+                                val price = item.price.replace(",", ".").toDoubleOrNull() ?: return@forEach
+                                if (item.name.isBlank()) return@forEach
                                 PriceRepository.add(
                                     PriceEntry(
-                                        productName = line.productName,
-                                        price = line.price,
+                                        productName = item.name.trim(),
+                                        price = price,
                                         store = storeName,
                                         source = EntrySource.SCANNED,
                                         rawOcrText = text
@@ -228,7 +268,7 @@ fun ScanReceiptScreen(navController: NavHostController) {
                         },
                         modifier = Modifier.fillMaxWidth().padding(16.dp)
                     ) {
-                        Text("Salvar ${parsedLines.size} itens")
+                        Text("Salvar ${items.size} itens")
                     }
                 }
             }
