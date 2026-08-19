@@ -1,0 +1,194 @@
+package com.qualopreco.app.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.navigation.NavHostController
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.qualopreco.app.data.EntrySource
+import com.qualopreco.app.data.PriceEntry
+import com.qualopreco.app.data.PriceRepository
+import com.qualopreco.app.ocr.ParsedLine
+import com.qualopreco.app.ocr.ReceiptParser
+
+@Composable
+fun ScanReceiptScreen(navController: NavHostController) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> hasCameraPermission = granted }
+
+    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var parsedLines by remember { mutableStateOf<List<ParsedLine>>(emptyList()) }
+    var rawText by remember { mutableStateOf<String?>(null) }
+
+    if (!hasCameraPermission) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Escanear nota") }) }) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            if (rawText == null) {
+                if (hasCameraPermission) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        factory = { ctx ->
+                            val previewView = PreviewView(ctx)
+                            val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+                            cameraProviderFuture.addListener({
+                                val cameraProvider = cameraProviderFuture.get()
+                                val preview = Preview.Builder().build().also {
+                                    it.setSurfaceProvider(previewView.surfaceProvider)
+                                }
+                                val capture = ImageCapture.Builder().build()
+                                imageCapture = capture
+                                cameraProvider.unbindAll()
+                                cameraProvider.bindToLifecycle(
+                                    lifecycleOwner,
+                                    CameraSelector.DEFAULT_BACK_CAMERA,
+                                    preview,
+                                    capture
+                                )
+                            }, ContextCompat.getMainExecutor(ctx))
+                            previewView
+                        }
+                    )
+                    Button(
+                        onClick = {
+                            val capture = imageCapture ?: return@Button
+                            capture.takePicture(
+                                ContextCompat.getMainExecutor(context),
+                                object : ImageCapture.OnImageCapturedCallback() {
+                                    override fun onCaptureSuccess(image: ImageProxy) {
+                                        val mediaImage = image.image
+                                        if (mediaImage != null) {
+                                            val inputImage = InputImage.fromMediaImage(
+                                                mediaImage,
+                                                image.imageInfo.rotationDegrees
+                                            )
+                                            val recognizer = TextRecognition.getClient(
+                                                TextRecognizerOptions.DEFAULT_OPTIONS
+                                            )
+                                            recognizer.process(inputImage)
+                                                .addOnSuccessListener { visionText ->
+                                                    rawText = visionText.text
+                                                    parsedLines = ReceiptParser.parse(visionText.text)
+                                                }
+                                                .addOnCompleteListener { image.close() }
+                                        } else {
+                                            image.close()
+                                        }
+                                    }
+
+                                    override fun onError(exception: ImageCaptureException) {
+                                        image.close()
+                                    }
+                                }
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
+                    ) {
+                        Text("Capturar")
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Permissão de câmera necessária")
+                    }
+                }
+            } else {
+                // Revisão: usuário confirma o que foi lido antes de salvar
+                if (parsedLines.isEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Nenhum item reconhecido. Tente novamente ou adicione manualmente.")
+                        Button(
+                            onClick = { rawText = null },
+                            modifier = Modifier.padding(top = 16.dp)
+                        ) {
+                            Text("Tentar de novo")
+                        }
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        items(parsedLines) { line ->
+                            ListItem(
+                                headlineContent = { Text(line.productName) },
+                                trailingContent = { Text("R$ %.2f".format(line.price)) }
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            val text = rawText
+                            parsedLines.forEach { line ->
+                                PriceRepository.add(
+                                    PriceEntry(
+                                        productName = line.productName,
+                                        price = line.price,
+                                        source = EntrySource.SCANNED,
+                                        rawOcrText = text
+                                    )
+                                )
+                            }
+                            navController.popBackStack()
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
+                    ) {
+                        Text("Salvar ${parsedLines.size} itens")
+                    }
+                }
+            }
+        }
+    }
+}
