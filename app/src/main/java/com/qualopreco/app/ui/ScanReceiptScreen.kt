@@ -23,10 +23,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,14 +46,17 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.qualopreco.app.data.EntrySource
 import com.qualopreco.app.data.PriceEntry
 import com.qualopreco.app.data.PriceRepository
+import com.qualopreco.app.ocr.ClaudeReceiptScanner
 import com.qualopreco.app.ocr.ParsedLine
 import com.qualopreco.app.ocr.ReceiptParser
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScanReceiptScreen(navController: NavHostController) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -67,6 +72,7 @@ fun ScanReceiptScreen(navController: NavHostController) {
     var parsedLines by remember { mutableStateOf<List<ParsedLine>>(emptyList()) }
     var rawText by remember { mutableStateOf<String?>(null) }
     var store by remember { mutableStateOf("") }
+    var isAiLoading by remember { mutableStateOf(false) }
 
     if (!hasCameraPermission) {
         androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -108,6 +114,10 @@ fun ScanReceiptScreen(navController: NavHostController) {
                                 ContextCompat.getMainExecutor(context),
                                 object : ImageCapture.OnImageCapturedCallback() {
                                     override fun onCaptureSuccess(image: ImageProxy) {
+                                        val buffer = image.planes[0].buffer
+                                        val jpegBytes = ByteArray(buffer.remaining())
+                                        buffer.get(jpegBytes)
+
                                         val mediaImage = image.image
                                         if (mediaImage != null) {
                                             val inputImage = InputImage.fromMediaImage(
@@ -120,7 +130,19 @@ fun ScanReceiptScreen(navController: NavHostController) {
                                             recognizer.process(inputImage)
                                                 .addOnSuccessListener { visionText ->
                                                     rawText = visionText.text
-                                                    parsedLines = ReceiptParser.parse(visionText.text)
+                                                    val localLines = ReceiptParser.parse(visionText.text)
+                                                    if (localLines.isNotEmpty()) {
+                                                        parsedLines = localLines
+                                                    } else {
+                                                        // parser local não reconheceu nada -> tenta com IA
+                                                        isAiLoading = true
+                                                        coroutineScope.launch {
+                                                            parsedLines = runCatching {
+                                                                ClaudeReceiptScanner.extractItems(jpegBytes)
+                                                            }.getOrDefault(emptyList())
+                                                            isAiLoading = false
+                                                        }
+                                                    }
                                                 }
                                                 .addOnCompleteListener { image.close() }
                                         } else {
@@ -148,7 +170,16 @@ fun ScanReceiptScreen(navController: NavHostController) {
                 }
             } else {
                 // Revisão: usuário confirma o que foi lido antes de salvar
-                if (parsedLines.isEmpty()) {
+                if (isAiLoading) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator()
+                        Text("Analisando com IA...", modifier = Modifier.padding(top = 16.dp))
+                    }
+                } else if (parsedLines.isEmpty()) {
                     Column(
                         modifier = Modifier.fillMaxSize().padding(16.dp),
                         verticalArrangement = Arrangement.Center,
