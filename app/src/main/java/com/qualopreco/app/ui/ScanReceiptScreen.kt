@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -46,6 +47,7 @@ import com.qualopreco.app.data.PriceRepository
 import com.qualopreco.app.ocr.ParsedLine
 import com.qualopreco.app.ocr.ReceiptParser
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScanReceiptScreen(navController: NavHostController) {
     val context = LocalContext.current
@@ -127,7 +129,6 @@ fun ScanReceiptScreen(navController: NavHostController) {
                                     }
 
                                     override fun onError(exception: ImageCaptureException) {
-                                        image.close()
                                     }
                                 }
                             )
