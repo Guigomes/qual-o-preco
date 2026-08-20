@@ -12,6 +12,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.qualopreco.app.data.PriceRepository
 import com.qualopreco.app.ui.HomeScreen
 import com.qualopreco.app.ui.ManualEntryScreen
 import com.qualopreco.app.ui.ProductDetailScreen
@@ -20,6 +21,7 @@ import com.qualopreco.app.ui.ScanReceiptScreen
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PriceRepository.seedOnlineDataIfEmpty()
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {

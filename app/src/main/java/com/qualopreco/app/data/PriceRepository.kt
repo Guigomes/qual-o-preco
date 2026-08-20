@@ -24,4 +24,11 @@ object PriceRepository {
     fun clear() {
         _entries.value = emptyList()
     }
+
+    /** Popula com os preços pesquisados online (OnlineSeedData), uma vez por processo. */
+    fun seedOnlineDataIfEmpty() {
+        if (_entries.value.isEmpty()) {
+            _entries.value = OnlineSeedData.entries
+        }
+    }
 }

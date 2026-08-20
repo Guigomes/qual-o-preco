@@ -5,7 +5,8 @@ import java.util.UUID
 
 enum class EntrySource {
     SCANNED,
-    MANUAL
+    MANUAL,
+    ONLINE
 }
 
 data class PriceEntry(
