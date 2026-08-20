@@ -2,6 +2,9 @@ package com.qualopreco.app.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -20,11 +23,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -56,6 +61,7 @@ import com.qualopreco.app.ocr.ClaudeReceiptScanner
 import com.qualopreco.app.ocr.ParsedLine
 import com.qualopreco.app.ocr.ReceiptParser
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 
 private class EditableItem(name: String, price: String) {
     var name by mutableStateOf(name)
@@ -92,6 +98,48 @@ fun ScanReceiptScreen(navController: NavHostController) {
         items.addAll(lines.map { EditableItem(it.productName, formatPrice(it.price)) })
     }
 
+    fun recognizeAndParse(inputImage: InputImage, jpegBytes: ByteArray, onDone: () -> Unit) {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        recognizer.process(inputImage)
+            .addOnSuccessListener { visionText ->
+                rawText = visionText.text
+                val localLines = ReceiptParser.parse(visionText.text)
+                if (localLines.isNotEmpty()) {
+                    applyParsedLines(localLines)
+                } else {
+                    // parser local não reconheceu nada -> tenta com IA
+                    isAiLoading = true
+                    coroutineScope.launch {
+                        val result = runCatching {
+                            ClaudeReceiptScanner.extractItems(jpegBytes)
+                        }.getOrNull()
+                        applyParsedLines(result?.items.orEmpty())
+                        if (store.isBlank() && result?.store != null) {
+                            store = result.store
+                        }
+                        isAiLoading = false
+                    }
+                }
+            }
+            .addOnCompleteListener { onDone() }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: return@rememberLauncherForActivityResult
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: return@rememberLauncherForActivityResult
+        val jpegBytes = ByteArrayOutputStream().use { stream ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, stream)
+            stream.toByteArray()
+        }
+        val inputImage = InputImage.fromBitmap(bitmap, 0)
+        recognizeAndParse(inputImage, jpegBytes) {}
+    }
+
     if (!hasCameraPermission) {
         androidx.compose.runtime.LaunchedEffect(Unit) {
             permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -125,61 +173,46 @@ fun ScanReceiptScreen(navController: NavHostController) {
                             previewView
                         }
                     )
-                    Button(
-                        onClick = {
-                            val capture = imageCapture ?: return@Button
-                            capture.takePicture(
-                                ContextCompat.getMainExecutor(context),
-                                object : ImageCapture.OnImageCapturedCallback() {
-                                    override fun onCaptureSuccess(image: ImageProxy) {
-                                        val buffer = image.planes[0].buffer
-                                        val jpegBytes = ByteArray(buffer.remaining())
-                                        buffer.get(jpegBytes)
+                    Row(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Button(
+                            onClick = {
+                                val capture = imageCapture ?: return@Button
+                                capture.takePicture(
+                                    ContextCompat.getMainExecutor(context),
+                                    object : ImageCapture.OnImageCapturedCallback() {
+                                        override fun onCaptureSuccess(image: ImageProxy) {
+                                            val buffer = image.planes[0].buffer
+                                            val jpegBytes = ByteArray(buffer.remaining())
+                                            buffer.get(jpegBytes)
 
-                                        val mediaImage = image.image
-                                        if (mediaImage != null) {
-                                            val inputImage = InputImage.fromMediaImage(
-                                                mediaImage,
-                                                image.imageInfo.rotationDegrees
-                                            )
-                                            val recognizer = TextRecognition.getClient(
-                                                TextRecognizerOptions.DEFAULT_OPTIONS
-                                            )
-                                            recognizer.process(inputImage)
-                                                .addOnSuccessListener { visionText ->
-                                                    rawText = visionText.text
-                                                    val localLines = ReceiptParser.parse(visionText.text)
-                                                    if (localLines.isNotEmpty()) {
-                                                        applyParsedLines(localLines)
-                                                    } else {
-                                                        // parser local não reconheceu nada -> tenta com IA
-                                                        isAiLoading = true
-                                                        coroutineScope.launch {
-                                                            val result = runCatching {
-                                                                ClaudeReceiptScanner.extractItems(jpegBytes)
-                                                            }.getOrNull()
-                                                            applyParsedLines(result?.items.orEmpty())
-                                                            if (store.isBlank() && result?.store != null) {
-                                                                store = result.store
-                                                            }
-                                                            isAiLoading = false
-                                                        }
-                                                    }
-                                                }
-                                                .addOnCompleteListener { image.close() }
-                                        } else {
-                                            image.close()
+                                            val mediaImage = image.image
+                                            if (mediaImage != null) {
+                                                val inputImage = InputImage.fromMediaImage(
+                                                    mediaImage,
+                                                    image.imageInfo.rotationDegrees
+                                                )
+                                                recognizeAndParse(inputImage, jpegBytes) { image.close() }
+                                            } else {
+                                                image.close()
+                                            }
+                                        }
+
+                                        override fun onError(exception: ImageCaptureException) {
                                         }
                                     }
-
-                                    override fun onError(exception: ImageCaptureException) {
-                                    }
-                                }
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(16.dp)
-                    ) {
-                        Text("Capturar")
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Capturar")
+                        }
+                        OutlinedButton(
+                            onClick = { galleryLauncher.launch("image/*") },
+                            modifier = Modifier.weight(1f).padding(start = 8.dp)
+                        ) {
+                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                            Text(" Galeria")
+                        }
                     }
                 } else {
                     Column(
@@ -188,6 +221,13 @@ fun ScanReceiptScreen(navController: NavHostController) {
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text("Permissão de câmera necessária")
+                        OutlinedButton(
+                            onClick = { galleryLauncher.launch("image/*") },
+                            modifier = Modifier.padding(top = 16.dp)
+                        ) {
+                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                            Text(" Escolher da galeria")
+                        }
                     }
                 }
             } else {
